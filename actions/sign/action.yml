@@ -56,10 +56,12 @@ runs:
         name: unsigned-artifacts
     - name: Verify artifact hashes before signing
       shell: bash
+      env:
+        ARTIFACT_SHA256SUMS: ${{ inputs.artifact-sha256sums }}
       run: |
         sudo apt-get install hashdeep -q > /dev/null
         ARTIFACT_SHA256SUMS_FILE=$( mktemp )
-        printf "${{inputs.artifact-sha256sums}}" > $ARTIFACT_SHA256SUMS_FILE
+        printf '%s' "$ARTIFACT_SHA256SUMS" > "$ARTIFACT_SHA256SUMS_FILE"
         
         cd /tmp/artifact_staging
         echo "Checking artifact hashes..."
@@ -96,6 +98,8 @@ runs:
       shell: bash
       env:
         COMMITTER_NAME: "@${{github.actor}} using gha-scala-library-release-workflow"
+        RELEASE_TAG: ${{ inputs.release-tag }}
+        ARTIFACT_SHA256SUMS: ${{ inputs.artifact-sha256sums }}
       run: |
         cd $GITHUB_WORKSPACE/repo
         git config user.email "${{inputs.pgp-key-email}}"
@@ -103,11 +107,10 @@ runs:
         git config tag.gpgSign true
         git config user.signingkey "${{inputs.pgp-key-fingerprint}}"
         
-        cat << EndOfFile > tag-message.txt
-        Release ${{inputs.release-tag}} initiated by $COMMITTER_NAME
-        
-        ${{inputs.artifact-sha256sums}}
-        EndOfFile
+        {
+          printf 'Release %s initiated by %s\n\n' "$RELEASE_TAG" "$COMMITTER_NAME"
+          printf '%s\n' "$ARTIFACT_SHA256SUMS"
+        } > tag-message.txt
         
         echo "Message is..."
         cat tag-message.txt
