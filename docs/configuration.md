@@ -44,6 +44,11 @@ Your repo will require access to [release credentials](credentials/supplying-cre
 [pass on those secrets](https://github.com/guardian/etag-caching/blob/main/.github/workflows/release.yml#L10-L13)
 to the workflow.
 
+For a multi-project build where only one subproject should be released, set the reusable workflow input
+`SBT_PROJECT_ID` to that project's SBT ID. The same project is selected for versioning and artifact creation.
+Leave it unset when the root project is the release target. A release must update exactly one `version.sbt` file;
+the workflow reads the published version from that file rather than assuming it is encoded in the tag name.
+
 ## Java version
 
 [Example `.tool-versions`](https://github.com/guardian/etag-caching/blob/main/.tool-versions)

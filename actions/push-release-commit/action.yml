@@ -16,7 +16,7 @@ inputs:
     required: true
 outputs:
   release-tag:
-    description: "Eg 'v1.2.4' - with the 'v' prefix"
+    description: "The git tag created by sbt-release, eg 'v1.2.4'"
     value: ${{ steps.create-commit.outputs.release-tag }}
   release-version:
     description: "The artifact version being released, eg '1.2.4' - without a prefix"
@@ -77,10 +77,6 @@ runs:
         git remote add unsigned ../unverified-version-updates.git
         git fetch unsigned
         
-        RELEASE_VERSION=${RELEASE_TAG#"v"}
-        
-        echo "RELEASE_VERSION=$RELEASE_VERSION"
-        
         if [[ "${{ inputs.release-type }}" = "FULL_MAIN_BRANCH" ]]; then
           RELEASE_NOTES_URL=$GITHUB_REPO_URL/releases/tag/$RELEASE_TAG
         else
@@ -90,11 +86,25 @@ runs:
         
         echo "RELEASE_NOTES_URL=$RELEASE_NOTES_URL"
         
-        VERSION_FILE_PATH=$(git diff-tree --no-commit-id --name-only -r $RELEASE_TAG | grep version.sbt)
-        VERSION_FILE_INITIAL_SHA=$( git rev-parse $GITHUB_REF:$VERSION_FILE_PATH )
-        VERSION_FILE_RELEASE_SHA=$( git rev-parse $RELEASE_TAG:$VERSION_FILE_PATH )
-        VERSION_FILE_RELEASE_CONTENT=$( git cat-file blob $RELEASE_TAG:$VERSION_FILE_PATH | base64 -w0)
-        VERSION_FILE_POST_RELEASE_CONTENT=$( git cat-file blob unsigned/$GITHUB_REF_NAME:$VERSION_FILE_PATH | base64 -w0)
+        mapfile -t VERSION_FILE_PATHS < <(git diff-tree --no-commit-id --name-only -r "$RELEASE_TAG" | grep -E '(^|/)version\.sbt$' || true)
+        if [[ ${#VERSION_FILE_PATHS[@]} -ne 1 ]]; then
+          echo "::error title=Invalid release version update::Expected exactly one changed version.sbt file; found ${#VERSION_FILE_PATHS[@]}."
+          exit 1
+        fi
+        VERSION_FILE_PATH=${VERSION_FILE_PATHS[0]}
+        VERSION_FILE_RELEASE_CONTENT=$(git show "$RELEASE_TAG:$VERSION_FILE_PATH")
+        mapfile -t RELEASE_VERSIONS < <(printf '%s\n' "$VERSION_FILE_RELEASE_CONTENT" | sed -nE 's/^[[:space:]]*version[[:space:]]*:=[[:space:]]*"([^"]+)"[[:space:]]*$/\1/p')
+        if [[ ${#RELEASE_VERSIONS[@]} -ne 1 || ! ${RELEASE_VERSIONS[0]} =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]; then
+          echo "::error title=Invalid release version update::Could not read a single valid release version from $VERSION_FILE_PATH."
+          exit 1
+        fi
+        RELEASE_VERSION=${RELEASE_VERSIONS[0]}
+        echo "RELEASE_VERSION=$RELEASE_VERSION"
+
+        VERSION_FILE_INITIAL_SHA=$(git rev-parse "$GITHUB_REF:$VERSION_FILE_PATH")
+        VERSION_FILE_RELEASE_SHA=$(git rev-parse "$RELEASE_TAG:$VERSION_FILE_PATH")
+        VERSION_FILE_RELEASE_CONTENT=$(git cat-file blob "$RELEASE_TAG:$VERSION_FILE_PATH" | base64 -w0)
+        VERSION_FILE_POST_RELEASE_CONTENT=$(git cat-file blob "unsigned/$GITHUB_REF_NAME:$VERSION_FILE_PATH" | base64 -w0)
 
         cd ..
         

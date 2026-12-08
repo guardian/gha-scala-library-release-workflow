@@ -4,6 +4,9 @@ Once a project has been [configured](configuration.md) to use `gha-scala-library
 a release can be performed by any GitHub user with `write` access to the repo, simply by triggering
 the release workflow.
 
+If the caller workflow sets `SBT_PROJECT_ID`, the release is scoped to that SBT subproject for both
+versioning and artifact creation.
+
 Here's a video of that in action _(full-screen the video to see all details)_:
 
 https://github.com/guardian/gha-scala-library-release-workflow/assets/52038/ec18f213-5d85-4eff-9742-2a158d79b04b

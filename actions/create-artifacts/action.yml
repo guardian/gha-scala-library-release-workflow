@@ -13,6 +13,10 @@ inputs:
   owner-email:
     description: "Email address for the owner of this project (eg. derived from signing PGP key)"
     required: true
+  sbt-project-id:
+    description: "Optional SBT project ID to publish instead of the root project"
+    required: false
+    default: ''
 
 outputs:
   artifact-sha256sums:
@@ -34,6 +38,7 @@ runs:
       shell: bash
       env:
         GITHUB_REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        SBT_PROJECT_ID: ${{ inputs.sbt-project-id }}
       run: |
         cat << EndOfFile > sbt-commands.txt
         set ThisBuild / homepage := Some(url("$GITHUB_REPO_URL"))
@@ -42,6 +47,13 @@ runs:
         set ThisBuild / publishTo := Some(Resolver.file("foobar", file("/tmp/artifact_staging")))
         set ThisBuild / releaseNotesURL := Some(url("${{ inputs.release-notes-url }}"))
         EndOfFile
+        if [[ -n "$SBT_PROJECT_ID" ]]; then
+          if [[ ! "$SBT_PROJECT_ID" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error title=Invalid SBT project ID::Use only letters, numbers, dots, underscores, and hyphens."
+            exit 1
+          fi
+          printf 'project %s\n' "$SBT_PROJECT_ID" >> sbt-commands.txt
+        fi
         cat sbt-commands.txt
         
         sbt ";< sbt-commands.txt; +publish"

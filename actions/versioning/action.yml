@@ -4,6 +4,10 @@ inputs:
   version-suffix:
     description: "If this is a preview release, a uniquely-identifying suffix. Otherwise, empty."
     required: true
+  sbt-project-id:
+    description: "Optional SBT project ID to release instead of the root project"
+    required: false
+    default: ''
 outputs:
   library-build-major-java-version:
     description: "The major version of Java (eg '21', '17', or '11') the library should be built with"
@@ -38,12 +42,22 @@ runs:
     - uses: sbt/setup-sbt@67d461eba2c4753196c230e02da850757ba4775e # v1.5.14
     - name: Use sbt-release to construct version.sbt updates
       shell: bash
+      env:
+        SBT_PROJECT_ID: ${{ inputs.sbt-project-id }}
       run: |
         git config user.email "example@example.com"
         git config user.name "Ephemeral commit created only for extracting version commit information"
         
         sbt_commands_file=$(mktemp)
-        cat << EndOfFile > $sbt_commands_file
+        : > "$sbt_commands_file"
+        if [[ -n "$SBT_PROJECT_ID" ]]; then
+          if [[ ! "$SBT_PROJECT_ID" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error title=Invalid SBT project ID::Use only letters, numbers, dots, underscores, and hyphens."
+            exit 1
+          fi
+          printf 'project %s\n' "$SBT_PROJECT_ID" >> "$sbt_commands_file"
+        fi
+        cat << EndOfFile >> "$sbt_commands_file"
         set releaseVersion := releaseVersion.value.andThen(_ + "${{ inputs.version-suffix }}")
         release with-defaults
         EndOfFile

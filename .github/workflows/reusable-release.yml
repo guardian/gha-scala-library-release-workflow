@@ -10,6 +10,11 @@ on:
         default: '807361' # Only for use by the Guardian!
         required: false # ...but if you're not the Guardian, you'll want to set this explicitly
         type: string
+      SBT_PROJECT_ID:
+        description: "Optional SBT project ID to release and publish instead of the root project"
+        default: ''
+        required: false
+        type: string
     secrets:
       SONATYPE_TOKEN:
         description: 'Sonatype authentication token, colon-separated (username:password) - https://central.sonatype.org/publish/generate-token/'
@@ -59,6 +64,7 @@ jobs:
         uses: $/actions/versioning
         with:
           version-suffix: ${{ needs.init.outputs.version-suffix }}
+          sbt-project-id: ${{ inputs.SBT_PROJECT_ID }}
 
   push-release-commit:
     name: 🔒 Push Release Commit
@@ -103,6 +109,7 @@ jobs:
           release-notes-url: ${{ needs.push-release-commit.outputs.release-notes-url }}
           library-build-major-java-version: ${{ needs.versioning.outputs.library-build-major-java-version }}
           owner-email: ${{ needs.init.outputs.pgp-key-email }}
+          sbt-project-id: ${{ inputs.SBT_PROJECT_ID }}
 
   sign:
     name: 🔒 Sign
