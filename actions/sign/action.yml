@@ -37,11 +37,30 @@ inputs:
 runs:
   using: "composite"
   steps:
+    - name: Validate release metadata
+      shell: bash
+      env:
+        RELEASE_TAG: ${{ inputs.release-tag }}
+        RELEASE_COMMIT_ID: ${{ inputs.release-commit-id }}
+        PGP_KEY_FINGERPRINT: ${{ inputs.pgp-key-fingerprint }}
+      run: |
+        if ! [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+          echo "::error::Invalid release tag"
+          exit 1
+        fi
+        if ! [[ "$RELEASE_COMMIT_ID" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "::error::Invalid release commit ID"
+          exit 1
+        fi
+        if ! [[ "$PGP_KEY_FINGERPRINT" =~ ^[[:xdigit:]]{8,}$ ]]; then
+          echo "::error::Invalid PGP key fingerprint"
+          exit 1
+        fi
     - id: generate-github-app-token
       uses: actions/create-github-app-token@v3
       with:
         client-id: ${{ inputs.github-app-id }}
-        private-key: ${{ inputs.github-app-private-key }} }
+        private-key: ${{ inputs.github-app-private-key }}
     - uses: actions/checkout@v7
       with:
         path: repo
@@ -63,7 +82,7 @@ runs:
         ARTIFACT_SHA256SUMS_FILE=$( mktemp )
         printf '%s' "$ARTIFACT_SHA256SUMS" > "$ARTIFACT_SHA256SUMS_FILE"
         
-        cd /tmp/artifact_staging
+        cd /tmp/artifact_staging || exit
         echo "Checking artifact hashes..."
         if [[ $(sha256deep -r -l -X "$ARTIFACT_SHA256SUMS_FILE" .) ]]
         then
@@ -77,9 +96,10 @@ runs:
         gpg-private-key: ${{ inputs.pgp-private-key }}
     - name: Sign artifacts
       shell: bash
+      env:
+        PGP_KEY_FINGERPRINT: ${{ inputs.pgp-key-fingerprint }}
       run: |
-        echo "KEY_FINGERPRINT=${{inputs.pgp-key-fingerprint}}"
-        find /tmp/artifact_staging -type f -exec gpg -a --local-user "${{inputs.pgp-key-fingerprint}}" --detach-sign {} \;
+        find /tmp/artifact_staging -type f -exec gpg -a --local-user "$PGP_KEY_FINGERPRINT" --detach-sign -- {} \;
     - name: "Full Main-Branch release: Add release commit (from temporary release branch) to default branch"
       if: inputs.release-type == 'FULL_MAIN_BRANCH'
       shell: bash
@@ -88,38 +108,38 @@ runs:
         GH_REPO: ${{ github.repository }}
         RELEASE_COMMIT_ID: ${{ inputs.release-commit-id }}
       run: |
-        if gh api --silent --method PATCH /repos/:owner/:repo/git/refs/heads/$GITHUB_REF_NAME -f "sha=${{inputs.release-commit-id}}"; then
+        if gh api --silent --method PATCH "/repos/:owner/:repo/git/refs/heads/$GITHUB_REF_NAME" -f "sha=$RELEASE_COMMIT_ID"; then
           echo "...fast-forward of default branch to include release commit succeeded"
         else
           echo "...fast-forward failed (commits added to default branch while release running?), will attempt a merge instead"
-          gh api --silent --method POST /repos/:owner/:repo/merges -f "base=$GITHUB_REF_NAME" -f "head=${{inputs.release-commit-id}}"
+          gh api --silent --method POST /repos/:owner/:repo/merges -f "base=$GITHUB_REF_NAME" -f "head=$RELEASE_COMMIT_ID"
         fi
     - name: Push signed tag
       shell: bash
       env:
         COMMITTER_NAME: "@${{github.actor}} using gha-scala-library-release-workflow"
         RELEASE_TAG: ${{ inputs.release-tag }}
+        RELEASE_COMMIT_ID: ${{ inputs.release-commit-id }}
+        PGP_KEY_EMAIL: ${{ inputs.pgp-key-email }}
+        PGP_KEY_FINGERPRINT: ${{ inputs.pgp-key-fingerprint }}
         ARTIFACT_SHA256SUMS: ${{ inputs.artifact-sha256sums }}
       run: |
-        cd $GITHUB_WORKSPACE/repo
-        git config user.email "${{inputs.pgp-key-email}}"
+        cd "$GITHUB_WORKSPACE/repo" || exit
+        git config user.email "$PGP_KEY_EMAIL"
         git config user.name "$COMMITTER_NAME"
         git config tag.gpgSign true
-        git config user.signingkey "${{inputs.pgp-key-fingerprint}}"
+        git config user.signingkey "$PGP_KEY_FINGERPRINT"
         
         {
           printf 'Release %s initiated by %s\n\n' "$RELEASE_TAG" "$COMMITTER_NAME"
           printf '%s\n' "$ARTIFACT_SHA256SUMS"
         } > tag-message.txt
         
-        echo "Message is..."
-        cat tag-message.txt
-        
         echo "Creating release tag (including artifact hashes)"
-        git tag -a -F tag-message.txt ${{inputs.release-tag}} ${{inputs.release-commit-id}}
+        git tag -a -F tag-message.txt -- "$RELEASE_TAG" "$RELEASE_COMMIT_ID"
         
-        echo "Pushing tag ${{inputs.release-tag}}"
-        git push origin ${{inputs.release-tag}}
+        echo "Pushing tag $RELEASE_TAG"
+        git push origin -- "refs/tags/$RELEASE_TAG"
     - uses: actions/upload-artifact@v7
       with:
         path: /tmp/artifact_staging

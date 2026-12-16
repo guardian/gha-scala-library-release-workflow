@@ -95,7 +95,7 @@ jobs:
         uses: $/actions/push-release-commit
         with:
           github-app-id: ${{ inputs.GITHUB_APP_ID }}
-          github-app-private-key: ${{ secrets.GITHUB_APP_PRIVATE_KEY }} }
+          github-app-private-key: ${{ secrets.GITHUB_APP_PRIVATE_KEY }}
           release-type: ${{ needs.init.outputs.release-type }}
 
   create-artifacts:
@@ -124,7 +124,7 @@ jobs:
       - uses: $/actions/sign
         with:
           github-app-id: ${{ inputs.GITHUB_APP_ID }}
-          github-app-private-key: ${{ secrets.GITHUB_APP_PRIVATE_KEY }} }
+          github-app-private-key: ${{ secrets.GITHUB_APP_PRIVATE_KEY }}
           pgp-key-email: ${{ needs.init.outputs.pgp-key-email }}
           pgp-key-fingerprint: ${{ needs.init.outputs.pgp-key-fingerprint }}
           pgp-private-key: ${{ secrets.PGP_PRIVATE_KEY }}
@@ -160,7 +160,7 @@ jobs:
           release-notes-url: ${{ needs.push-release-commit.outputs.release-notes-url }}
           temporary-branch: ${{ needs.push-release-commit.outputs.temporary-branch }}
           github-app-id: ${{ inputs.GITHUB_APP_ID }}
-          github-app-private-key: ${{ secrets.GITHUB_APP_PRIVATE_KEY }} }
+          github-app-private-key: ${{ secrets.GITHUB_APP_PRIVATE_KEY }}
           version-file-path: ${{ needs.push-release-commit.outputs.version-file-path }}
           version-file-post-release-content: ${{ needs.push-release-commit.outputs.version-file-post-release-content }}
           version-file-release-sha: ${{ needs.push-release-commit.outputs.version-file-release-sha }}
