@@ -3,6 +3,11 @@ name: Scala Library Release Workflow
 on:
   workflow_call:
     inputs:
+      ENVIRONMENT:
+        description: "Optional GitHub Environment name (e.g. 'release') applied to secret-bearing jobs"
+        default: ''
+        required: false
+        type: string
       GITHUB_APP_ID:
         description:
           "App ID for a GitHub App that is allowed to push directly to the default branch. Eg, App ID on:
@@ -36,6 +41,7 @@ on:
 jobs:
   init:
     name: 🔒 Init
+    environment: ${{ inputs.ENVIRONMENT }}
     runs-on: ubuntu-latest
     outputs:
       pgp-key-fingerprint: ${{ steps.act.outputs.pgp-key-fingerprint }}
@@ -51,6 +57,8 @@ jobs:
   versioning:
     name: 🎊 Versioning
     needs: init
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     outputs:
       library-build-major-java-version: ${{ steps.act.outputs.library-build-major-java-version }}
@@ -62,6 +70,7 @@ jobs:
 
   push-release-commit:
     name: 🔒 Push Release Commit
+    environment: ${{ inputs.ENVIRONMENT }}
     # This job may become unusual for this workflow, in that it could be separated into several trusted action calls:
     # * 'extract versioning metadata', a **platform-specific** (sbt/gradle) step which:
     #   - verifies that only *approved* files (eg version.sbt) have been modified, and ideally constrains the modifications
@@ -70,7 +79,7 @@ jobs:
     #   GitHub, using the GitHub API, which means the release commit is authored & signed by our GitHub App
     needs: [versioning, init]
     permissions:
-      contents: write
+      contents: read
     runs-on: ubuntu-latest
     outputs:
       release-tag: ${{ steps.act.outputs.release-tag }}
@@ -92,6 +101,8 @@ jobs:
   create-artifacts:
     name: 🎊 Create artifacts
     needs: [init, versioning, push-release-commit]
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     outputs:
       artifact-sha256sums: ${{ steps.act.outputs.artifact-sha256sums }}
@@ -106,7 +117,9 @@ jobs:
 
   sign:
     name: 🔒 Sign
+    environment: ${{ inputs.ENVIRONMENT }}
     needs: [init, push-release-commit, create-artifacts]
+    permissions: {}
     runs-on: ubuntu-latest
     steps:
       - uses: $/actions/sign
@@ -123,7 +136,9 @@ jobs:
 
   sonatype-release:
     name: 🔒 Sonatype Release
+    environment: ${{ inputs.ENVIRONMENT }}
     needs: [push-release-commit, sign]
+    permissions: {}
     runs-on: ubuntu-latest
     steps:
       - uses: $/actions/sonatype-release
@@ -133,11 +148,10 @@ jobs:
 
   update-github:
     name: 🔒 Update GitHub
+    environment: ${{ inputs.ENVIRONMENT }}
     needs:  [init, push-release-commit, sign]
+    permissions: {}
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      pull-requests: write
     steps:
       - uses: $/actions/update-github
         with:
