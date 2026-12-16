@@ -44,57 +44,83 @@ runs:
       uses: actions/create-github-app-token@v3
       with:
         client-id: ${{ inputs.github-app-id }}
-        private-key: ${{ inputs.github-app-private-key }} }
+        private-key: ${{ inputs.github-app-private-key }}
     - name: Add common values to the GITHUB_ENV - note all subsequent steps have access to the GitHub token with GH_TOKEN
       shell: bash
+      env:
+        GH_TOKEN: ${{ steps.generate-github-app-token.outputs.token }}
       run: |
-        GITHUB_ACTIONS_PATH="${{ github.server_url }}/${{ github.repository }}/actions"
+        GITHUB_ACTIONS_PATH="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions"
         GITHUB_WORKFLOW_FILE="release.yml" # Could be derived from $GITHUB_WORKFLOW_REF
         GITHUB_WORKFLOW_URL="$GITHUB_ACTIONS_PATH/workflows/$GITHUB_WORKFLOW_FILE"
 
-        cat << EndOfFile >> $GITHUB_ENV
-        GH_REPO=${{ github.repository }}
-        GH_TOKEN=${{ steps.generate-github-app-token.outputs.token }}
+        cat << EndOfFile >> "$GITHUB_ENV"
+        GH_REPO=$GITHUB_REPOSITORY
+        GH_TOKEN=$GH_TOKEN
         GITHUB_WORKFLOW_FILE=$GITHUB_WORKFLOW_FILE
         GITHUB_WORKFLOW_LINK=[GitHub UI]($GITHUB_WORKFLOW_URL)
-        GITHUB_WORKFLOW_RUN_LINK=[#${{ github.run_number }}]($GITHUB_ACTIONS_PATH/runs/${{ github.run_id }})
+        GITHUB_WORKFLOW_RUN_LINK=[#$GITHUB_RUN_NUMBER]($GITHUB_ACTIONS_PATH/runs/$GITHUB_RUN_ID)
         EndOfFile
     - name: Clean-up temporary branch that was retaining the now-tagged release commit
       shell: bash
+      env:
+        TEMPORARY_BRANCH: ${{ inputs.temporary-branch }}
       run: |
-        gh api --method DELETE /repos/:owner/:repo/git/refs/heads/${{inputs.temporary-branch}}
+        if ! [[ "$TEMPORARY_BRANCH" =~ ^release-workflow/temporary/[0-9]+$ ]]; then
+          echo "::error::Invalid temporary release branch"
+          exit 1
+        fi
+        gh api --method DELETE "/repos/:owner/:repo/git/refs/heads/$TEMPORARY_BRANCH"
     - name: Create Github Release and update version.sbt post-release
       if: inputs.release-type == 'FULL_MAIN_BRANCH'
       shell: bash
+      env:
+        RELEASE_TAG: ${{ inputs.release-tag }}
+        RELEASE_NOTES_URL: ${{ inputs.release-notes-url }}
+        VERSION_FILE_PATH: ${{ inputs.version-file-path }}
+        VERSION_FILE_RELEASE_SHA: ${{ inputs.version-file-release-sha }}
+        VERSION_FILE_POST_RELEASE_CONTENT: ${{ inputs.version-file-post-release-content }}
       run: |
-        gh release create ${{inputs.release-tag}} --verify-tag --generate-notes --notes "Release run: $GITHUB_WORKFLOW_RUN_LINK"
-        echo "GitHub Release notes: [${{inputs.release-tag}}](${{inputs.release-notes-url}})" >> $GITHUB_STEP_SUMMARY
+        if ! [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+          echo "::error::Invalid release tag"
+          exit 1
+        fi
+        if ! [[ "$VERSION_FILE_PATH" =~ ^([A-Za-z0-9._-]+/)*version\.sbt$ ]] ||
+          [[ "$VERSION_FILE_PATH" == *..* ]]; then
+          echo "::error::Invalid version file path"
+          exit 1
+        fi
+        gh release create --verify-tag --generate-notes --notes "Release run: $GITHUB_WORKFLOW_RUN_LINK" -- "$RELEASE_TAG"
+        echo "GitHub Release notes: [$RELEASE_TAG]($RELEASE_NOTES_URL)" >> "$GITHUB_STEP_SUMMARY"
         
         cat << EndOfFile > commit-message.txt
-        Post-release of ${{inputs.release-tag}} by @${{github.actor}}: set snapshot version
+        Post-release of $RELEASE_TAG by @$GITHUB_ACTOR: set snapshot version
         
-        Setting snapshot version after @${{github.actor}} published ${{inputs.release-notes-url}}
+        Setting snapshot version after @$GITHUB_ACTOR published $RELEASE_NOTES_URL
         EndOfFile
         
-        gh api --method PUT /repos/:owner/:repo/contents/${{ inputs.version-file-path }} \
+        gh api --method PUT "/repos/:owner/:repo/contents/$VERSION_FILE_PATH" \
           --field message="@commit-message.txt" \
-          --field sha="${{ inputs.version-file-release-sha }}" \
-          --field content="${{ inputs.version-file-post-release-content }}"
+          --field sha="$VERSION_FILE_RELEASE_SHA" \
+          --field content="$VERSION_FILE_POST_RELEASE_CONTENT"
     - name: Update PR with comment
       if: inputs.release-type == 'PREVIEW_FEATURE_BRANCH'
       shell: bash
+      env:
+        RELEASE_VERSION: ${{ inputs.release-version }}
       run: |
+        printf -v preview_ref '%q' "$GITHUB_REF_NAME"
         cat << EndOfFile > comment_body.txt
-        @${{github.actor}} has published a preview version of this PR with release workflow run $GITHUB_WORKFLOW_RUN_LINK, based on commit ${{ github.sha }}:
+        @$GITHUB_ACTOR has published a preview version of this PR with release workflow run $GITHUB_WORKFLOW_RUN_LINK, based on commit $GITHUB_SHA:
         
-        ${{ inputs.release-version }}
+        $RELEASE_VERSION
         
         <details>
         <summary>Want to make another preview release?</summary>
         
         Click 'Run workflow' in the $GITHUB_WORKFLOW_LINK, specifying the $GITHUB_REF_NAME branch, or use the [GitHub CLI](https://cli.github.com/) command:
         
-        gh workflow run $GITHUB_WORKFLOW_FILE --ref $GITHUB_REF_NAME
+        gh workflow run $GITHUB_WORKFLOW_FILE --ref $preview_ref
         
         </details>
         
@@ -108,6 +134,4 @@ runs:
         </details>
         EndOfFile
         
-        cat comment_body.txt
-        
-        gh pr comment ${{ github.ref_name }} --body-file comment_body.txt >> $GITHUB_STEP_SUMMARY
+        gh pr comment --body-file comment_body.txt -- "$GITHUB_REF_NAME" >> "$GITHUB_STEP_SUMMARY"

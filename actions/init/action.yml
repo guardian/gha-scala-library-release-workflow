@@ -35,7 +35,7 @@ runs:
         key_email=$(echo $key_fingerprint_and_email | awk '{print $2}')
         echo "key_fingerprint=$key_fingerprint"
         
-        cat << EndOfFile >> $GITHUB_OUTPUT
+        cat << EndOfFile >> "$GITHUB_OUTPUT"
         pgp-key-fingerprint=$key_fingerprint
         pgp-key-email=$key_email
         EndOfFile
@@ -49,9 +49,9 @@ runs:
       env:
         GITHUB_TOKEN: ${{ github.token }}
       run: |
-        default_branch=$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name ${{ github.repository }})
+        default_branch=$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name -- "$GITHUB_REPOSITORY")
         
-        if [[ "$default_branch" = $GITHUB_REF_NAME ]]; then
+        if [[ "$default_branch" = "$GITHUB_REF_NAME" ]]; then
           release_type="FULL_MAIN_BRANCH"
           version_suffix=""
         else
@@ -60,7 +60,7 @@ runs:
         fi
         
         echo "current branch: $GITHUB_REF_NAME, release_type: $release_type, version_suffix: $version_suffix"
-        cat << EndOfFile >> $GITHUB_OUTPUT
+        cat << EndOfFile >> "$GITHUB_OUTPUT"
         release-type=$release_type
         version-suffix=$version_suffix
         EndOfFile
