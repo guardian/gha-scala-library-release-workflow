@@ -1,6 +1,9 @@
 name: '🎊 Versioning'
 description: 'Use automated-compatibility-checking to establish the appropriate version number'
 inputs:
+  target-sha:
+    description: "Commit SHA to calculate the release version from"
+    required: true
   version-suffix:
     description: "If this is a preview release, a uniquely-identifying suffix. Otherwise, empty."
     required: true
@@ -13,6 +16,8 @@ runs:
   using: "composite"
   steps:
     - uses: actions/checkout@v7
+      with:
+        ref: ${{ inputs.target-sha }}
     - id: establish_java_for_library_build
       name: Establish library build Java version
       shell: bash
@@ -40,6 +45,7 @@ runs:
       shell: bash
       env:
         VERSION_SUFFIX: ${{ inputs.version-suffix }}
+        TARGET_SHA: ${{ inputs.target-sha }}
         LIBRARY_BUILD_MAJOR_JAVA_VERSION: ${{ steps.establish_java_for_library_build.outputs.library-build-major-java-version }}
       run: |
         git config user.email "example@example.com"
@@ -53,7 +59,7 @@ runs:
         cat "$sbt_commands_file"
         sbt ";< $sbt_commands_file"
         
-        git bundle create unverified-version-updates.bundle HEAD --tags "^$GITHUB_SHA"
+        git bundle create unverified-version-updates.bundle HEAD --tags "^$TARGET_SHA"
 
         cat << EndOfFile >> "$GITHUB_STEP_SUMMARY"
         # Release $(git describe --tags --abbrev=0)

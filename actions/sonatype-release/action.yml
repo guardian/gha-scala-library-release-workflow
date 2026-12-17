@@ -52,7 +52,5 @@ runs:
       env:
         SONATYPE_TOKEN: ${{ inputs.sonatype-token }}
         RELEASE_VERSION: ${{ inputs.release-version }}
-      run: |
-        SAFE_REF_NAME="${GITHUB_REF_NAME//[^0-9A-Za-z._\/-]/}"
-        export SONA_DEPLOYMENT_NAME="$GITHUB_REPOSITORY $SAFE_REF_NAME $RELEASE_VERSION $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-        sbt sonaRelease
+        SONA_DEPLOYMENT_NAME: ${{ github.repository }} ${{ inputs.release-version }} ${{ github.run_id }}-${{ github.run_attempt }}
+      run: sbt "sonaRelease"

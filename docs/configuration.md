@@ -37,9 +37,8 @@ don't copy-and-paste that big file, instead just make a small `release.yml` work
 it. Pin the reusable workflow to the **full 40-character commit SHA** of a release that supports
 `ENVIRONMENT` and keep the release tag in a comment.
 
-Set up a [`release` environment with release credentials](credentials/supplying-credentials.md)
-that allows deployments only from `main` (or your repository's default branch) and requires
-approval from an independent reviewer (**Prevent self-review** enabled).
+Before running this workflow, [configure the `release` environment](credentials/supplying-credentials.md#configure-a-protected-environment)
+to allow deployments only from your default branch and require independent approval.
 
 ```yaml
 name: Release
@@ -52,11 +51,33 @@ jobs:
     permissions: { contents: read }
     with:
       ENVIRONMENT: release
-    secrets: inherit
+    secrets:
+      SONATYPE_TOKEN: ${{ secrets.SONATYPE_TOKEN }}
+      PGP_PRIVATE_KEY: ${{ secrets.PGP_PRIVATE_KEY }}
+      GITHUB_APP_PRIVATE_KEY: ${{ secrets.GITHUB_APP_PRIVATE_KEY }}
 ```
 
-`ENVIRONMENT` applies only to jobs using release credentials. Existing callers can omit it and
-continue passing the three secrets explicitly while migrating.
+`ENVIRONMENT` selects the environment for jobs using release credentials. Existing callers can omit
+it and keep their [current credential setup](credentials/supplying-credentials.md#existing-guardian-callers)
+while migrating.
+
+### Opt in to Maven Central previews
+
+To enable same-repository PR previews, pin a release that supports `PREVIEW_PR` and replace the
+`on: workflow_dispatch` line above with:
+
+```yaml
+on:
+  workflow_dispatch:
+    inputs:
+      preview_pr:
+        description: 'Open PR number for a Maven Central preview; leave blank for a full release'
+        type: string
+```
+
+Add `pull-requests: read` to the release job's `permissions` and `PREVIEW_PR: ${{ inputs.preview_pr }}`
+to its `with` block. A blank input keeps the normal release behavior. See
+[Making a Release](making-a-release.md#choose-release-type) for how to dispatch and review a preview.
 
 ## Java version
 
