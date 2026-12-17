@@ -15,6 +15,11 @@ on:
         default: '807361' # Only for use by the Guardian!
         required: false # ...but if you're not the Guardian, you'll want to set this explicitly
         type: string
+      PREVIEW_PR:
+        description: "Optional open, same-repository PR number to preview from the default branch"
+        default: ''
+        required: false
+        type: string
     secrets:
       SONATYPE_TOKEN:
         description: 'Sonatype authentication token, colon-separated (username:password) - https://central.sonatype.org/publish/generate-token/'
@@ -36,18 +41,109 @@ on:
         value: ${{ jobs.push-release-commit.outputs.release-version }}
       RELEASE_TYPE:
         description: "Either 'FULL_MAIN_BRANCH' or 'PREVIEW_FEATURE_BRANCH' - whether this is a full release or a pre-release"
-        value: ${{ jobs.init.outputs.release-type }}
+        value: ${{ jobs.resolve-target.outputs.release-type }}
+      RELEASE_COMMIT_ID:
+        description: "The SHA of the tagged release commit"
+        value: ${{ jobs.push-release-commit.outputs.release-commit-id }}
 
 jobs:
+  resolve-target:
+    name: Resolve release target
+    # Inherit the caller's token permissions so full-release callers need no PR scope.
+    # This job does not check out or run code from the target.
+    runs-on: ubuntu-latest
+    outputs:
+      release-type: ${{ steps.target.outputs.release-type }}
+      version-suffix: ${{ steps.target.outputs.version-suffix }}
+      target-ref-name: ${{ steps.target.outputs.target-ref-name }}
+      target-sha: ${{ steps.target.outputs.target-sha }}
+      preview-pr-number: ${{ steps.target.outputs.preview-pr-number }}
+    steps:
+      - name: Resolve and record the commit for review
+        id: target
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PREVIEW_PR: ${{ inputs.PREVIEW_PR }}
+          RELEASE_ENVIRONMENT: ${{ inputs.ENVIRONMENT }}
+        run: |
+          if [[ -z "$DEFAULT_BRANCH" ]]; then
+            echo "::error::Could not determine default branch"
+            exit 1
+          fi
+          target_ref_name="$GITHUB_REF_NAME"
+          target_sha="$GITHUB_SHA"
+          preview_pr_number=""
+
+          if [[ -n "$PREVIEW_PR" ]]; then
+            if [[ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" || -z "$RELEASE_ENVIRONMENT" ]]; then
+              echo "::error::PREVIEW_PR requires a run on the default branch and a protected release environment"
+              exit 1
+            fi
+            if ! [[ "$PREVIEW_PR" =~ ^[1-9][0-9]*$ ]]; then
+              echo "::error::Enter an open PR number from this repository"
+              exit 1
+            fi
+            if ! pr_json=$(gh pr view --json number,headRefName,headRefOid,state,isCrossRepository -- "$PREVIEW_PR"); then
+              echo "::error::Could not resolve PREVIEW_PR. Check the PR number and the caller's pull-requests: read permission."
+              exit 1
+            fi
+            if ! pr_fields=$(jq -er 'select(.state == "OPEN" and .isCrossRepository == false) |
+              [.number, .headRefOid, .headRefName] | @tsv' <<< "$pr_json"); then
+              echo "::error::PREVIEW_PR must select an open PR from this repository"
+              exit 1
+            fi
+            IFS=$'\t' read -r preview_pr_number target_sha target_ref_name <<< "$pr_fields"
+
+            if [[ "$target_ref_name" == "$DEFAULT_BRANCH" ]] ||
+              ! git check-ref-format "refs/heads/$target_ref_name" ||
+              ! [[ "$preview_pr_number" =~ ^[1-9][0-9]*$ ]]; then
+              echo "::error::Invalid preview PR target"
+              exit 1
+            fi
+          fi
+
+          if ! [[ "$target_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid release target SHA"
+            exit 1
+          fi
+          if [[ -z "$preview_pr_number" && "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" ]]; then
+            release_type="FULL_MAIN_BRANCH"
+            version_suffix=""
+          else
+            release_type="PREVIEW_FEATURE_BRANCH"
+            version_branch="${target_ref_name//[^0-9A-Za-z-]/}"
+            version_suffix="-PREVIEW.${version_branch:-branch}.$(date +%Y-%m-%dT%H%M).${target_sha:0:8}"
+          fi
+
+          cat << EndOfFile >> "$GITHUB_OUTPUT"
+          release-type=$release_type
+          version-suffix=$version_suffix
+          target-ref-name=$target_ref_name
+          target-sha=$target_sha
+          preview-pr-number=$preview_pr_number
+          EndOfFile
+
+          repo_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          {
+            printf '### Release target\n\n'
+            if [[ -n "$preview_pr_number" ]]; then
+              printf 'Preview [PR #%s](%s/pull/%s)\n\n' "$preview_pr_number" "$repo_url" "$preview_pr_number"
+            fi
+            printf 'Commit: [%s](%s/commit/%s)\n' "$target_sha" "$repo_url" "$target_sha"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   init:
     name: 🔒 Init
+    needs: resolve-target
     environment: ${{ inputs.ENVIRONMENT }}
+    permissions: {}
     runs-on: ubuntu-latest
     outputs:
       pgp-key-fingerprint: ${{ steps.act.outputs.pgp-key-fingerprint }}
       pgp-key-email: ${{ steps.act.outputs.pgp-key-email }}
-      release-type: ${{ steps.act.outputs.release-type }}
-      version-suffix: ${{ steps.act.outputs.version-suffix }}
     steps:
       - id: act
         uses: $/actions/init
@@ -56,7 +152,7 @@ jobs:
 
   versioning:
     name: 🎊 Versioning
-    needs: init
+    needs: [init, resolve-target]
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -66,7 +162,8 @@ jobs:
       - id: act
         uses: $/actions/versioning
         with:
-          version-suffix: ${{ needs.init.outputs.version-suffix }}
+          version-suffix: ${{ needs.resolve-target.outputs.version-suffix }}
+          target-sha: ${{ needs.resolve-target.outputs.target-sha }}
 
   push-release-commit:
     name: 🔒 Push Release Commit
@@ -77,7 +174,7 @@ jobs:
     #   - parses and outputs the version number
     # * 'push verified release commit' - a generic action which pushes the verified content of the release commit to
     #   GitHub, using the GitHub API, which means the release commit is authored & signed by our GitHub App
-    needs: [versioning, init]
+    needs: [versioning, resolve-target]
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -96,7 +193,11 @@ jobs:
         with:
           github-app-id: ${{ inputs.GITHUB_APP_ID }}
           github-app-private-key: ${{ secrets.GITHUB_APP_PRIVATE_KEY }}
-          release-type: ${{ needs.init.outputs.release-type }}
+          release-type: ${{ needs.resolve-target.outputs.release-type }}
+          target-ref-name: ${{ needs.resolve-target.outputs.target-ref-name }}
+          target-sha: ${{ needs.resolve-target.outputs.target-sha }}
+          preview-pr-number: ${{ needs.resolve-target.outputs.preview-pr-number }}
+          version-suffix: ${{ needs.resolve-target.outputs.version-suffix }}
 
   create-artifacts:
     name: 🎊 Create artifacts
@@ -118,7 +219,7 @@ jobs:
   sign:
     name: 🔒 Sign
     environment: ${{ inputs.ENVIRONMENT }}
-    needs: [init, push-release-commit, create-artifacts]
+    needs: [init, push-release-commit, create-artifacts, resolve-target]
     runs-on: ubuntu-latest
     steps:
       - uses: $/actions/sign
@@ -128,7 +229,7 @@ jobs:
           pgp-key-email: ${{ needs.init.outputs.pgp-key-email }}
           pgp-key-fingerprint: ${{ needs.init.outputs.pgp-key-fingerprint }}
           pgp-private-key: ${{ secrets.PGP_PRIVATE_KEY }}
-          release-type: ${{ needs.init.outputs.release-type }}
+          release-type: ${{ needs.resolve-target.outputs.release-type }}
           release-tag: ${{ needs.push-release-commit.outputs.release-tag }}
           release-commit-id: ${{ needs.push-release-commit.outputs.release-commit-id }}
           artifact-sha256sums: ${{ needs.create-artifacts.outputs.artifact-sha256sums }}
@@ -136,25 +237,30 @@ jobs:
   sonatype-release:
     name: 🔒 Sonatype Release
     environment: ${{ inputs.ENVIRONMENT }}
-    needs: [push-release-commit, sign]
+    needs: [push-release-commit, sign, resolve-target]
+    permissions: {}
     runs-on: ubuntu-latest
     steps:
       - uses: $/actions/sonatype-release
         with:
           release-version: ${{ needs.push-release-commit.outputs.release-version }}
+          target-ref-name: ${{ needs.resolve-target.outputs.target-ref-name }}
           sonatype-token: ${{ secrets.SONATYPE_TOKEN }}
 
   update-github:
     name: 🔒 Update GitHub
     environment: ${{ inputs.ENVIRONMENT }}
-    needs:  [init, push-release-commit, sign]
+    needs: [push-release-commit, sign, resolve-target]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: $/actions/update-github
         with:
-          release-type: ${{ needs.init.outputs.release-type }}
+          release-type: ${{ needs.resolve-target.outputs.release-type }}
+          target-ref-name: ${{ needs.resolve-target.outputs.target-ref-name }}
+          target-sha: ${{ needs.resolve-target.outputs.target-sha }}
+          preview-pr-number: ${{ needs.resolve-target.outputs.preview-pr-number }}
           release-tag: ${{ needs.push-release-commit.outputs.release-tag }}
           release-version: ${{ needs.push-release-commit.outputs.release-version }}
           release-notes-url: ${{ needs.push-release-commit.outputs.release-notes-url }}

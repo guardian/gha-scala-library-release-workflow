@@ -4,6 +4,10 @@ inputs:
   release-version:
     description: "The artifact version being released, eg '1.2.4' - without a prefix"
     required: true
+  target-ref-name:
+    description: "Branch name of the release target (defaults to GITHUB_REF_NAME)"
+    required: false
+    default: ''
   sonatype-token:
     description: 'Sonatype authentication token, colon-separated (username:password) - https://central.sonatype.org/publish/generate-token/'
     required: true
@@ -52,7 +56,9 @@ runs:
       env:
         SONATYPE_TOKEN: ${{ inputs.sonatype-token }}
         RELEASE_VERSION: ${{ inputs.release-version }}
+        TARGET_REF_NAME: ${{ inputs.target-ref-name }}
       run: |
-        SAFE_REF_NAME="${GITHUB_REF_NAME//[^0-9A-Za-z._\/-]/}"
+        REF_NAME="${TARGET_REF_NAME:-$GITHUB_REF_NAME}"
+        SAFE_REF_NAME="${REF_NAME//[^0-9A-Za-z._\/-]/}"
         export SONA_DEPLOYMENT_NAME="$GITHUB_REPOSITORY $SAFE_REF_NAME $RELEASE_VERSION $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
         sbt sonaRelease

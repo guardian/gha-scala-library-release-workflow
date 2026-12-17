@@ -58,6 +58,45 @@ jobs:
 `ENVIRONMENT` applies only to jobs using release credentials. Existing callers can omit it and
 continue passing the three secrets explicitly while migrating.
 
+### Opt in to Maven Central previews
+
+For repositories that need PR previews, pin a release of the reusable workflow that supports `PREVIEW_PR`
+and use the following `release.yml` configuration. Keep the `release` environment restricted to the default
+branch, with independent approval required.
+
+```yaml
+name: Release
+on:
+  workflow_dispatch:
+    inputs:
+      preview_pr:
+        description: 'Open PR number for a Maven Central preview; leave blank for a full release'
+        type: string
+        required: false
+        default: ''
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    uses: guardian/gha-scala-library-release-workflow/.github/workflows/reusable-release.yml@<40-character-commit-SHA> # <release-tag>
+    permissions: { contents: write, pull-requests: read }
+    with:
+      ENVIRONMENT: release
+      PREVIEW_PR: ${{ inputs.preview_pr }}
+    secrets: inherit
+```
+
+The PR lookup needs `pull-requests: read` only for opt-in callers. A blank input keeps the normal release
+behavior. See [Making a Release](making-a-release.md#choose-release-type) for how to dispatch and review a
+preview.
+
+The reusable workflow exposes `RELEASE_TYPE` and `RELEASE_COMMIT_ID` to downstream jobs. If your repository
+also publishes to npm, guard the npm job with
+`if: needs.release.outputs.RELEASE_TYPE == 'FULL_MAIN_BRANCH'` for a Maven-only opt-in. Enable npm
+previews separately after verifying trusted-publisher configuration and enforcing the `preview` dist-tag
+outside the PR-controlled build. Use `RELEASE_COMMIT_ID` when the downstream job needs the exact released
+source.
+
 ## Java version
 
 [Example `.tool-versions`](https://github.com/guardian/etag-caching/blob/main/.tool-versions)
