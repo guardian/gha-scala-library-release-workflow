@@ -54,11 +54,8 @@ Execute this command to get the private key copied into your copy-n-paste:
 gpg --armor --export-secret-key [insert key fingerprint here] | pbcopy
 ```
 
-This can then be pasted into a GitHub secret.
-
-**Guardian developers:** We use the organisation-level GitHub secret
-[`AUTOMATED_MAVEN_RELEASE_PGP_SECRET`](https://github.com/organizations/guardian/settings/secrets/actions/AUTOMATED_MAVEN_RELEASE_PGP_SECRET) -
-as it's organisation-level, only an owner of our GitHub organisation can access it.
+Store the private key as the `PGP_PRIVATE_KEY` secret in each repository's protected `release`
+environment (see [Supplying Credentials](supplying-credentials.md#configure-a-protected-environment)).
 
 ## Destroy or secure your local copy of the PGP key
 
