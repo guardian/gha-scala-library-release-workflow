@@ -34,13 +34,16 @@ runs:
       shell: bash
       env:
         GITHUB_REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        GITHUB_OWNER_URL: ${{ github.server_url }}/${{ github.repository_owner }}
+        OWNER_EMAIL: ${{ inputs.owner-email }}
+        RELEASE_NOTES_URL: ${{ inputs.release-notes-url }}
       run: |
-        cat << EndOfFile > sbt-commands.txt
-        set ThisBuild / homepage := Some(url("$GITHUB_REPO_URL"))
-        set ThisBuild / scmInfo  := Some(ScmInfo(url("$GITHUB_REPO_URL"), "$GITHUB_REPO_URL"))
-        set ThisBuild / developers := List(Developer("$GITHUB_REPOSITORY_OWNER", "$GITHUB_REPOSITORY_OWNER", "${{ inputs.owner-email }}", url("${{ github.server_url }}/$GITHUB_REPOSITORY_OWNER")))
+        cat << 'EndOfFile' > sbt-commands.txt
+        set ThisBuild / homepage := Some(url(sys.env("GITHUB_REPO_URL")))
+        set ThisBuild / scmInfo  := Some(ScmInfo(url(sys.env("GITHUB_REPO_URL")), sys.env("GITHUB_REPO_URL")))
+        set ThisBuild / developers := List(Developer(sys.env("GITHUB_REPOSITORY_OWNER"), sys.env("GITHUB_REPOSITORY_OWNER"), sys.env("OWNER_EMAIL"), url(sys.env("GITHUB_OWNER_URL"))))
         set ThisBuild / publishTo := Some(Resolver.file("foobar", file("/tmp/artifact_staging")))
-        set ThisBuild / releaseNotesURL := Some(url("${{ inputs.release-notes-url }}"))
+        set ThisBuild / releaseNotesURL := Some(url(sys.env("RELEASE_NOTES_URL")))
         EndOfFile
         cat sbt-commands.txt
         

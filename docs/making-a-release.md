@@ -21,10 +21,25 @@ https://github.com/guardian/gha-scala-library-release-workflow/assets/52038/ec18
 ### Choose release type
 ![image](https://github.com/guardian/gha-scala-library-release-workflow/assets/52038/b8669ae3-bb39-4ca6-b285-4eef3d3e341b)
 
-* In the modal popup that appears, decide on your release type:
-  * **Normal full release** : leave the branch set to the default (ie `main`)
-  * **Preview release** (eg of an unmerged PR) : select the PR's branch from the `Branch:` dropdown
-* Click on the green `Run workflow` button
+Keep the branch set to the default (usually `main`).
+
+* **Full release:** Leave `preview_pr` blank if your workflow offers the field.
+* **Maven Central preview:** If your repository has [opted in](configuration.md#opt-in-to-maven-central-previews),
+  enter an open PR number. The PR must come from the same repository.
+
+Click the green `Run workflow` button. From the GitHub CLI, for example:
+
+```sh
+gh workflow run release.yml --ref main -f preview_pr=142
+```
+
+Before approving a preview deployment, open the workflow run's summary and review the PR and commit
+linked by **Resolve release target**, including any changes to the build. The workflow builds that exact
+commit. If the PR changes and you want a preview of the new head, dispatch a new run. The preview publishes
+a `-PREVIEW` version and reports it on the PR without updating the default branch.
+
+Legacy workflows that still permit branch dispatches can select the PR's branch directly. This does not
+work with a default-branch-only release environment.
 
 ### Monitor the release
 You've started a release! However, the GitHub UI can be slow to update, so **reload** the page, and then click on

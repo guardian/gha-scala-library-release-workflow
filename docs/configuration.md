@@ -15,8 +15,6 @@ The release workflow needs a `release.yml` GitHub workflow in your repo, and spe
   usually just having admin permissions on the repo would be enough to reliably add your repo to the list
   of selected repositories, but as of December 2025, we've found that if a user does not have org-owner rights,
   adding repositories can actually unintentionally _remove_ repos.
-* **Guardian developers:** Comply with the repository requirements of [`guardian/github-secret-access`](https://github.com/guardian/github-secret-access?tab=readme-ov-file#repo-requirements),
-  i.e. ensure the repository has a `production` Topic label.
 
 ### Branch protection
 
@@ -31,18 +29,55 @@ release, bypassing any branch protection. GitHub provides two different methods 
   
 ## GitHub workflow
 
-[Example `.github/workflows/release.yml`](https://github.com/guardian/etag-caching/blob/main/.github/workflows/release.yml)
-
 The functionality of `gha-scala-library-release-workflow` is provided in a
 [reusable workflow](https://docs.github.com/en/actions/using-workflows/reusing-workflows)
 called [`reusable-release.yml`](https://github.com/guardian/gha-scala-library-release-workflow/blob/main/.github/workflows/reusable-release.yml) -
 don't copy-and-paste that big file, instead just make a small `release.yml` workflow to
 [_call_](https://docs.github.com/en/actions/using-workflows/reusing-workflows#calling-a-reusable-workflow)
-it (as in the example file above).
+it. Pin the reusable workflow to the **full 40-character commit SHA** of a release that supports
+`ENVIRONMENT` and keep the release tag in a comment.
 
-Your repo will require access to [release credentials](credentials/supplying-credentials.md) to
-[pass on those secrets](https://github.com/guardian/etag-caching/blob/main/.github/workflows/release.yml#L10-L13)
-to the workflow.
+Before running this workflow, [configure the `release` environment](credentials/supplying-credentials.md#configure-a-protected-environment)
+to allow deployments only from your default branch and require independent approval.
+
+```yaml
+name: Release
+on: workflow_dispatch
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    uses: guardian/gha-scala-library-release-workflow/.github/workflows/reusable-release.yml@<40-character-commit-SHA> # <release-tag>
+    permissions: { contents: read }
+    with:
+      ENVIRONMENT: release
+    secrets:
+      SONATYPE_TOKEN: ${{ secrets.SONATYPE_TOKEN }}
+      PGP_PRIVATE_KEY: ${{ secrets.PGP_PRIVATE_KEY }}
+      GITHUB_APP_PRIVATE_KEY: ${{ secrets.GITHUB_APP_PRIVATE_KEY }}
+```
+
+`ENVIRONMENT` selects the environment for jobs using release credentials. Existing callers can omit
+it and keep their [current credential setup](credentials/supplying-credentials.md#existing-guardian-callers)
+while migrating.
+
+### Opt in to Maven Central previews
+
+To enable same-repository PR previews, pin a release that supports `PREVIEW_PR` and replace the
+`on: workflow_dispatch` line above with:
+
+```yaml
+on:
+  workflow_dispatch:
+    inputs:
+      preview_pr:
+        description: 'Open PR number for a Maven Central preview; leave blank for a full release'
+        type: string
+```
+
+Add `pull-requests: read` to the release job's `permissions` and `PREVIEW_PR: ${{ inputs.preview_pr }}`
+to its `with` block. A blank input keeps the normal release behavior. See
+[Making a Release](making-a-release.md#choose-release-type) for how to dispatch and review a preview.
 
 ## Java version
 
