@@ -33,9 +33,13 @@ on:
         description: "Either 'FULL_MAIN_BRANCH' or 'PREVIEW_FEATURE_BRANCH' - whether this is a full release or a pre-release"
         value: ${{ jobs.init.outputs.release-type }}
 
+permissions: {}
+
 jobs:
   init:
     name: 🔒 Init
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     outputs:
       pgp-key-fingerprint: ${{ steps.act.outputs.pgp-key-fingerprint }}
@@ -51,6 +55,8 @@ jobs:
   versioning:
     name: 🎊 Versioning
     needs: init
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     outputs:
       library-build-major-java-version: ${{ steps.act.outputs.library-build-major-java-version }}
@@ -70,7 +76,7 @@ jobs:
     #   GitHub, using the GitHub API, which means the release commit is authored & signed by our GitHub App
     needs: [versioning, init]
     permissions:
-      contents: write
+      contents: read
     runs-on: ubuntu-latest
     outputs:
       release-tag: ${{ steps.act.outputs.release-tag }}
@@ -86,12 +92,14 @@ jobs:
         uses: $/actions/push-release-commit
         with:
           github-app-id: ${{ inputs.GITHUB_APP_ID }}
-          github-app-private-key: ${{ secrets.GITHUB_APP_PRIVATE_KEY }} }
+          github-app-private-key: ${{ secrets.GITHUB_APP_PRIVATE_KEY }}
           release-type: ${{ needs.init.outputs.release-type }}
 
   create-artifacts:
     name: 🎊 Create artifacts
     needs: [init, versioning, push-release-commit]
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     outputs:
       artifact-sha256sums: ${{ steps.act.outputs.artifact-sha256sums }}
@@ -107,12 +115,13 @@ jobs:
   sign:
     name: 🔒 Sign
     needs: [init, push-release-commit, create-artifacts]
+    permissions: {}
     runs-on: ubuntu-latest
     steps:
       - uses: $/actions/sign
         with:
           github-app-id: ${{ inputs.GITHUB_APP_ID }}
-          github-app-private-key: ${{ secrets.GITHUB_APP_PRIVATE_KEY }} }
+          github-app-private-key: ${{ secrets.GITHUB_APP_PRIVATE_KEY }}
           pgp-key-email: ${{ needs.init.outputs.pgp-key-email }}
           pgp-key-fingerprint: ${{ needs.init.outputs.pgp-key-fingerprint }}
           pgp-private-key: ${{ secrets.PGP_PRIVATE_KEY }}
@@ -124,6 +133,7 @@ jobs:
   sonatype-release:
     name: 🔒 Sonatype Release
     needs: [push-release-commit, sign]
+    permissions: {}
     runs-on: ubuntu-latest
     steps:
       - uses: $/actions/sonatype-release
@@ -135,9 +145,7 @@ jobs:
     name: 🔒 Update GitHub
     needs:  [init, push-release-commit, sign]
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      pull-requests: write
+    permissions: {}
     steps:
       - uses: $/actions/update-github
         with:
@@ -147,7 +155,7 @@ jobs:
           release-notes-url: ${{ needs.push-release-commit.outputs.release-notes-url }}
           temporary-branch: ${{ needs.push-release-commit.outputs.temporary-branch }}
           github-app-id: ${{ inputs.GITHUB_APP_ID }}
-          github-app-private-key: ${{ secrets.GITHUB_APP_PRIVATE_KEY }} }
+          github-app-private-key: ${{ secrets.GITHUB_APP_PRIVATE_KEY }}
           version-file-path: ${{ needs.push-release-commit.outputs.version-file-path }}
           version-file-post-release-content: ${{ needs.push-release-commit.outputs.version-file-post-release-content }}
           version-file-release-sha: ${{ needs.push-release-commit.outputs.version-file-release-sha }}
