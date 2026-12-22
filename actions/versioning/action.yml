@@ -1,6 +1,9 @@
 name: '🎊 Versioning'
 description: 'Use automated-compatibility-checking to establish the appropriate version number'
 inputs:
+  target-sha:
+    description: "Commit SHA to calculate the release version from"
+    required: true
   version-suffix:
     description: "If this is a preview release, a uniquely-identifying suffix. Otherwise, empty."
     required: true
@@ -39,9 +42,16 @@ runs:
     - name: Use sbt-release to construct version.sbt updates
       shell: bash
       env:
+        TARGET_SHA: ${{ inputs.target-sha }}
         VERSION_SUFFIX: ${{ inputs.version-suffix }}
         LIBRARY_BUILD_MAJOR_JAVA_VERSION: ${{ steps.establish_java_for_library_build.outputs.library-build-major-java-version }}
       run: |
+        # Keep the event checkout's branch for sbt-release, but require the resolved commit.
+        if [[ "$(git rev-parse HEAD)" != "$TARGET_SHA" ]]; then
+          echo "::error::Versioning checkout does not match the release target"
+          exit 1
+        fi
+
         git config user.email "example@example.com"
         git config user.name "Ephemeral commit created only for extracting version commit information"
         
@@ -54,7 +64,7 @@ runs:
         sbt ";< $sbt_commands_file"
         
         release_tag=$(git describe --tags --abbrev=0)
-        git bundle create unverified-version-updates.bundle HEAD "refs/tags/$release_tag" "^$GITHUB_SHA"
+        git bundle create unverified-version-updates.bundle HEAD "refs/tags/$release_tag" "^$TARGET_SHA"
 
         cat << EndOfFile >> "$GITHUB_STEP_SUMMARY"
         # Release $release_tag
