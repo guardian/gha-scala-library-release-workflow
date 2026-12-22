@@ -1,6 +1,9 @@
 name: '🔒 Update GitHub'
 description: 'Update GitHub with details post-release'
 inputs:
+  target-sha:
+    description: "Commit SHA of the release target"
+    required: true
   release-type:
     description: "Either 'FULL_MAIN_BRANCH' or 'PREVIEW_FEATURE_BRANCH'"
     required: true
@@ -108,10 +111,11 @@ runs:
       shell: bash
       env:
         RELEASE_VERSION: ${{ inputs.release-version }}
+        TARGET_SHA: ${{ inputs.target-sha }}
       run: |
         printf -v preview_ref '%q' "$GITHUB_REF_NAME"
         cat << EndOfFile > comment_body.txt
-        @$GITHUB_ACTOR has published a preview version of this PR with release workflow run $GITHUB_WORKFLOW_RUN_LINK, based on commit $GITHUB_SHA:
+        @$GITHUB_ACTOR has published a preview version of this PR with release workflow run $GITHUB_WORKFLOW_RUN_LINK, based on commit $TARGET_SHA:
         
         $RELEASE_VERSION
         

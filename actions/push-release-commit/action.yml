@@ -1,6 +1,9 @@
 name: '🔒 Push Release Commit'
 description: 'Push the release commit to a temporary branch'
 inputs:
+  target-sha:
+    description: "Commit SHA to use as the release commit's parent"
+    required: true
   release-type:
     description: "Either 'FULL_MAIN_BRANCH' or 'PREVIEW_FEATURE_BRANCH'"
     required: true
@@ -51,6 +54,7 @@ runs:
     - uses: actions/checkout@v7
       with:
         path: repo
+        ref: ${{ inputs.target-sha }}
     - uses: actions/download-artifact@v8
       with:
         name: unverified-version-updates
@@ -63,6 +67,7 @@ runs:
         GH_REPO: ${{ github.repository }}
         GITHUB_REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         RELEASE_TYPE: ${{ inputs.release-type }}
+        TARGET_SHA: ${{ inputs.target-sha }}
       run: |
         bundle_path="$RUNNER_TEMP/versioning-artifact/unverified-version-updates.bundle"
         if [[ ! -f "$bundle_path" || -L "$bundle_path" ]]; then
@@ -75,8 +80,8 @@ runs:
         git init --bare "$unsigned_repo"
         git -C "$unsigned_repo" fetch --depth=1 --no-tags "$GITHUB_WORKSPACE/repo" \
           'HEAD:refs/heads/release-target'
-        if [[ "$(git -C "$unsigned_repo" rev-parse refs/heads/release-target)" != "$GITHUB_SHA" ]]; then
-          echo "::error::Versioning bundle base checkout does not match the workflow commit"
+        if [[ "$(git -C "$unsigned_repo" rev-parse refs/heads/release-target)" != "$TARGET_SHA" ]]; then
+          echo "::error::Versioning bundle base checkout does not match the release target"
           exit 1
         fi
         git -C "$unsigned_repo" bundle verify "$bundle_path"
@@ -91,15 +96,15 @@ runs:
 
         tag_ref="refs/tags/$RELEASE_TAG"
         release_commit=$(git -C "$unsigned_repo" rev-parse --verify "$tag_ref^{commit}")
-        if ! git -C "$unsigned_repo" merge-base --is-ancestor "$GITHUB_SHA" "$release_commit"; then
-          echo "::error::Release tag does not descend from the workflow commit"
+        if ! git -C "$unsigned_repo" merge-base --is-ancestor "$TARGET_SHA" "$release_commit"; then
+          echo "::error::Release tag does not descend from the release target"
           exit 1
         fi
         if ! git -C "$unsigned_repo" merge-base --is-ancestor "$release_commit" refs/heads/versioning; then
           echo "::error::Release tag is not in the versioning branch history"
           exit 1
         fi
-        if ! VERSION_FILE_PATH=$(git -C "$unsigned_repo" diff --name-only --no-renames "$GITHUB_SHA" "$release_commit" --) ||
+        if ! VERSION_FILE_PATH=$(git -C "$unsigned_repo" diff --name-only --no-renames "$TARGET_SHA" "$release_commit" --) ||
           ! [[ "$VERSION_FILE_PATH" =~ ^([A-Za-z0-9._-]+/)*version\.sbt$ ]] ||
           [[ "/$VERSION_FILE_PATH" == */../* || "/$VERSION_FILE_PATH" == */./* ]]; then
           echo "::error::Release must change exactly one version.sbt file and no other files"
@@ -116,7 +121,7 @@ runs:
           exit 1
         fi
 
-        VERSION_FILE_INITIAL_SHA=$(git -C "$unsigned_repo" rev-parse --verify "$GITHUB_SHA:$VERSION_FILE_PATH")
+        VERSION_FILE_INITIAL_SHA=$(git -C "$unsigned_repo" rev-parse --verify "$TARGET_SHA:$VERSION_FILE_PATH")
         VERSION_FILE_RELEASE_SHA=$(git -C "$unsigned_repo" rev-parse --verify "$tag_ref:$VERSION_FILE_PATH")
         VERSION_FILE_RELEASE_CONTENT=$(git -C "$unsigned_repo" cat-file blob "$tag_ref:$VERSION_FILE_PATH" | base64 -w0)
         VERSION_FILE_POST_RELEASE_CONTENT=$(git -C "$unsigned_repo" cat-file blob "refs/heads/versioning:$VERSION_FILE_PATH" | base64 -w0)
@@ -135,7 +140,7 @@ runs:
 
         # Create temporary branch to push the release commit
         TEMPORARY_BRANCH="release-workflow/temporary/$GITHUB_RUN_ID"
-        gh api --method POST /repos/:owner/:repo/git/refs -f ref="refs/heads/$TEMPORARY_BRANCH" -f sha="$GITHUB_SHA"
+        gh api --method POST /repos/:owner/:repo/git/refs -f ref="refs/heads/$TEMPORARY_BRANCH" -f sha="$TARGET_SHA"
 
         release_commit_id=$(gh api --method PUT "/repos/:owner/:repo/contents/$VERSION_FILE_PATH" \
           --raw-field branch="$TEMPORARY_BRANCH" \

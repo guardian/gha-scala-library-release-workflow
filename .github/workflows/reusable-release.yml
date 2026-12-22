@@ -31,21 +31,63 @@ on:
         value: ${{ jobs.push-release-commit.outputs.release-version }}
       RELEASE_TYPE:
         description: "Either 'FULL_MAIN_BRANCH' or 'PREVIEW_FEATURE_BRANCH' - whether this is a full release or a pre-release"
-        value: ${{ jobs.init.outputs.release-type }}
+        value: ${{ jobs.resolve-target.outputs.release-type }}
 
 permissions: {}
 
 jobs:
-  init:
-    name: 🔒 Init
+  resolve-target:
+    name: Resolve release target
     permissions:
       contents: read
     runs-on: ubuntu-latest
     outputs:
+      release-type: ${{ steps.target.outputs.release-type }}
+      version-suffix: ${{ steps.target.outputs.version-suffix }}
+      target-sha: ${{ steps.target.outputs.target-sha }}
+    steps:
+      - id: target
+        name: Resolve and record the release commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Invalid release target SHA"
+            exit 1
+          fi
+
+          default_branch=$(gh repo view --json defaultBranchRef --jq .defaultBranchRef.name -- "$GITHUB_REPOSITORY")
+          if [[ -z "$default_branch" || "$default_branch" == "null" ]]; then
+            echo "::error::Could not determine the default branch"
+            exit 1
+          fi
+
+          if [[ "$GITHUB_REF" == "refs/heads/$default_branch" ]]; then
+            release_type="FULL_MAIN_BRANCH"
+            version_suffix=""
+          else
+            release_type="PREVIEW_FEATURE_BRANCH"
+            version_suffix="-PREVIEW.${GITHUB_REF_NAME//[^[:alnum:]-]/}.$(date +%Y-%m-%dT%H%M).${GITHUB_SHA:0:8}"
+          fi
+
+          cat << EndOfFile >> "$GITHUB_OUTPUT"
+          release-type=$release_type
+          version-suffix=$version_suffix
+          target-sha=$GITHUB_SHA
+          EndOfFile
+
+          printf '### Release target\n\nCommit: [%s](%s/%s/commit/%s)\n' \
+            "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+  init:
+    name: 🔒 Init
+    needs: resolve-target
+    permissions: {}
+    runs-on: ubuntu-latest
+    outputs:
       pgp-key-fingerprint: ${{ steps.act.outputs.pgp-key-fingerprint }}
       pgp-key-email: ${{ steps.act.outputs.pgp-key-email }}
-      release-type: ${{ steps.act.outputs.release-type }}
-      version-suffix: ${{ steps.act.outputs.version-suffix }}
     steps:
       - id: act
         uses: $/actions/init
@@ -54,7 +96,7 @@ jobs:
 
   versioning:
     name: 🎊 Versioning
-    needs: init
+    needs: resolve-target
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -64,7 +106,8 @@ jobs:
       - id: act
         uses: $/actions/versioning
         with:
-          version-suffix: ${{ needs.init.outputs.version-suffix }}
+          version-suffix: ${{ needs.resolve-target.outputs.version-suffix }}
+          target-sha: ${{ needs.resolve-target.outputs.target-sha }}
 
   push-release-commit:
     name: 🔒 Push Release Commit
@@ -74,7 +117,7 @@ jobs:
     #   - parses and outputs the version number
     # * 'push verified release commit' - a generic action which pushes the verified content of the release commit to
     #   GitHub, using the GitHub API, which means the release commit is authored & signed by our GitHub App
-    needs: [versioning, init]
+    needs: [versioning, resolve-target]
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -93,7 +136,8 @@ jobs:
         with:
           github-app-id: ${{ inputs.GITHUB_APP_ID }}
           github-app-private-key: ${{ secrets.GITHUB_APP_PRIVATE_KEY }}
-          release-type: ${{ needs.init.outputs.release-type }}
+          release-type: ${{ needs.resolve-target.outputs.release-type }}
+          target-sha: ${{ needs.resolve-target.outputs.target-sha }}
 
   create-artifacts:
     name: 🎊 Create artifacts
@@ -114,7 +158,7 @@ jobs:
 
   sign:
     name: 🔒 Sign
-    needs: [init, push-release-commit, create-artifacts]
+    needs: [init, push-release-commit, create-artifacts, resolve-target]
     permissions: {}
     runs-on: ubuntu-latest
     steps:
@@ -125,7 +169,7 @@ jobs:
           pgp-key-email: ${{ needs.init.outputs.pgp-key-email }}
           pgp-key-fingerprint: ${{ needs.init.outputs.pgp-key-fingerprint }}
           pgp-private-key: ${{ secrets.PGP_PRIVATE_KEY }}
-          release-type: ${{ needs.init.outputs.release-type }}
+          release-type: ${{ needs.resolve-target.outputs.release-type }}
           release-tag: ${{ needs.push-release-commit.outputs.release-tag }}
           release-commit-id: ${{ needs.push-release-commit.outputs.release-commit-id }}
           artifact-sha256sums: ${{ needs.create-artifacts.outputs.artifact-sha256sums }}
@@ -143,13 +187,14 @@ jobs:
 
   update-github:
     name: 🔒 Update GitHub
-    needs:  [init, push-release-commit, sign]
+    needs: [push-release-commit, sign, resolve-target]
     runs-on: ubuntu-latest
     permissions: {}
     steps:
       - uses: $/actions/update-github
         with:
-          release-type: ${{ needs.init.outputs.release-type }}
+          release-type: ${{ needs.resolve-target.outputs.release-type }}
+          target-sha: ${{ needs.resolve-target.outputs.target-sha }}
           release-tag: ${{ needs.push-release-commit.outputs.release-tag }}
           release-version: ${{ needs.push-release-commit.outputs.release-version }}
           release-notes-url: ${{ needs.push-release-commit.outputs.release-notes-url }}
