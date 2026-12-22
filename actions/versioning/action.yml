@@ -28,7 +28,7 @@ runs:
         exit 1
         fi
         
-        cat << EndOfFile >> $GITHUB_OUTPUT
+        cat << EndOfFile >> "$GITHUB_OUTPUT"
         library-build-major-java-version=$LIBRARY_BUILD_MAJOR_JAVA_VERSION
         EndOfFile
     - uses: actions/setup-java@v6 # don't 'cache: sbt', at least until https://github.com/actions/setup-java/pull/564 is merged
@@ -38,34 +38,29 @@ runs:
     - uses: sbt/setup-sbt@20cf087132cf939c160f0e53f87ba33634003e3e # v1.5.16
     - name: Use sbt-release to construct version.sbt updates
       shell: bash
+      env:
+        VERSION_SUFFIX: ${{ inputs.version-suffix }}
+        LIBRARY_BUILD_MAJOR_JAVA_VERSION: ${{ steps.establish_java_for_library_build.outputs.library-build-major-java-version }}
       run: |
         git config user.email "example@example.com"
         git config user.name "Ephemeral commit created only for extracting version commit information"
         
         sbt_commands_file=$(mktemp)
-        cat << EndOfFile > $sbt_commands_file
-        set releaseVersion := releaseVersion.value.andThen(_ + "${{ inputs.version-suffix }}")
+        cat << 'EndOfFile' > "$sbt_commands_file"
+        set releaseVersion := releaseVersion.value.andThen(_ + sys.env.getOrElse("VERSION_SUFFIX", ""))
         release with-defaults
         EndOfFile
-        cat $sbt_commands_file
+        cat "$sbt_commands_file"
         sbt ";< $sbt_commands_file"
         
-        echo $GITHUB_WORKSPACE
-        cd `mktemp -d`
-        git clone --bare $GITHUB_WORKSPACE unverified-version-updates.git
-        tar -cvf unverified-version-updates.git.tar unverified-version-updates.git
-        
-        cat << EndOfFile >> $GITHUB_ENV
-        BARE_REPO_PATH=$(pwd)/unverified-version-updates.git.tar
-        EndOfFile
-        
-        
-        cd unverified-version-updates.git
-        cat << EndOfFile >> $GITHUB_STEP_SUMMARY
-        # Release $(git describe --tags --abbrev=0)
-        Library built with Java ${{ steps.establish_java_for_library_build.outputs.library-build-major-java-version }}.
+        release_tag=$(git describe --tags --abbrev=0)
+        git bundle create unverified-version-updates.bundle HEAD "refs/tags/$release_tag" "^$GITHUB_SHA"
+
+        cat << EndOfFile >> "$GITHUB_STEP_SUMMARY"
+        # Release $release_tag
+        Library built with Java $LIBRARY_BUILD_MAJOR_JAVA_VERSION.
         EndOfFile
     - uses: actions/upload-artifact@v7
       with:
-        path: ${{ env.BARE_REPO_PATH }}
+        path: unverified-version-updates.bundle
         name: unverified-version-updates
