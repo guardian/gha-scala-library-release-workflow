@@ -17,14 +17,17 @@ runs:
         name: signed-artifacts
     - name: Create tiny sbt project to perform Sonatype upload
       shell: bash
-      env:
-        SONATYPE_TOKEN: ${{ inputs.sonatype-token }}
       run: |
-        cat << EndOfFile > build.sbt
+        cat << 'EndOfFile' > build.sbt
         Global / stagingDirectory := new File("/tmp/artifact_staging")
-        version := "${{ inputs.release-version }}"
-        sonaDeploymentName := "${{ github.repository }} $GITHUB_REF_NAME ${{ inputs.release-version }} ${{ github.run_id }}-${{ github.run_attempt }}"
-        credentials += Credentials("Sonatype Central Portal", "central.sonatype.com", userName = "${SONATYPE_TOKEN%%:*}", passwd = "${SONATYPE_TOKEN#*:}")
+        version := sys.env("RELEASE_VERSION")
+        sonaDeploymentName := sys.env("SONA_DEPLOYMENT_NAME")
+        credentials += {
+          val token = sys.env("SONATYPE_TOKEN")
+          val sep = token.indexOf(':')
+          require(sep > 0 && sep < token.length - 1, "SONATYPE_TOKEN must be formatted as username:password")
+          Credentials("Sonatype Central Portal", "central.sonatype.com", token.substring(0, sep), token.substring(sep + 1))
+        }
         EndOfFile
         
         mkdir project
@@ -39,5 +42,9 @@ runs:
     - uses: sbt/setup-sbt@20cf087132cf939c160f0e53f87ba33634003e3e # v1.5.16
     - name: Release
       shell: bash
+      env:
+        SONATYPE_TOKEN: ${{ inputs.sonatype-token }}
+        RELEASE_VERSION: ${{ inputs.release-version }}
       run: |
-        sbt "sonaRelease"
+        export SONA_DEPLOYMENT_NAME="$GITHUB_REPOSITORY $GITHUB_REF_NAME $RELEASE_VERSION $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        sbt sonaRelease
