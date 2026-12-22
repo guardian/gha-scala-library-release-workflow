@@ -54,6 +54,7 @@ runs:
     - uses: actions/download-artifact@v8
       with:
         name: unverified-version-updates
+        path: ${{ runner.temp }}/versioning-artifact
     - name: Create commit
       id: create-commit
       shell: bash
@@ -61,66 +62,92 @@ runs:
         GH_TOKEN: ${{ steps.generate-github-app-token.outputs.token }}
         GH_REPO: ${{ github.repository }}
         GITHUB_REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        RELEASE_TYPE: ${{ inputs.release-type }}
       run: |
-        echo "GITHUB_REF_NAME=$GITHUB_REF_NAME"
-        echo "GITHUB_REF=$GITHUB_REF"
-        
-        tar -xvf unverified-version-updates.git.tar
-        cd unverified-version-updates.git
-        
-        RELEASE_TAG=$(git describe --tags --abbrev=0)
-        
-        echo "Retrieved RELEASE_TAG=$RELEASE_TAG"
-        
-        cd ../repo
-        
-        git remote add unsigned ../unverified-version-updates.git
-        git fetch unsigned
-        
-        RELEASE_VERSION=${RELEASE_TAG#"v"}
-        
-        echo "RELEASE_VERSION=$RELEASE_VERSION"
-        
-        if [[ "${{ inputs.release-type }}" = "FULL_MAIN_BRANCH" ]]; then
-          RELEASE_NOTES_URL=$GITHUB_REPO_URL/releases/tag/$RELEASE_TAG
-        else
-          # Use the PR url as the release notes url when doing a 'preview' release
-          RELEASE_NOTES_URL=$( gh pr view $GITHUB_REF_NAME --json url -q .url )
+        bundle_path="$RUNNER_TEMP/versioning-artifact/unverified-version-updates.bundle"
+        if [[ ! -f "$bundle_path" || -L "$bundle_path" ]]; then
+          echo "::error::Expected a regular versioning bundle file"
+          exit 1
         fi
-        
-        echo "RELEASE_NOTES_URL=$RELEASE_NOTES_URL"
-        
-        VERSION_FILE_PATH=$(git diff-tree --no-commit-id --name-only -r $RELEASE_TAG | grep version.sbt)
-        VERSION_FILE_INITIAL_SHA=$( git rev-parse $GITHUB_REF:$VERSION_FILE_PATH )
-        VERSION_FILE_RELEASE_SHA=$( git rev-parse $RELEASE_TAG:$VERSION_FILE_PATH )
-        VERSION_FILE_RELEASE_CONTENT=$( git cat-file blob $RELEASE_TAG:$VERSION_FILE_PATH | base64 -w0)
-        VERSION_FILE_POST_RELEASE_CONTENT=$( git cat-file blob unsigned/$GITHUB_REF_NAME:$VERSION_FILE_PATH | base64 -w0)
 
-        cd ..
-        
+        # Import objects and refs without using Git configuration from the build job.
+        unsigned_repo=$(mktemp -d)
+        git init --bare "$unsigned_repo"
+        git -C "$unsigned_repo" fetch --depth=1 --no-tags "$GITHUB_WORKSPACE/repo" \
+          'HEAD:refs/heads/release-target'
+        if [[ "$(git -C "$unsigned_repo" rev-parse refs/heads/release-target)" != "$GITHUB_SHA" ]]; then
+          echo "::error::Versioning bundle base checkout does not match the workflow commit"
+          exit 1
+        fi
+        git -C "$unsigned_repo" bundle verify "$bundle_path"
+        git -C "$unsigned_repo" fetch --no-tags "$bundle_path" \
+          'HEAD:refs/heads/versioning' 'refs/tags/*:refs/tags/*'
+        RELEASE_TAG=$(git -C "$unsigned_repo" describe --tags --abbrev=0 refs/heads/versioning)
+        if ! [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
+          echo "::error::Invalid release tag"
+          exit 1
+        fi
+        RELEASE_VERSION="${RELEASE_TAG#v}"
+
+        tag_ref="refs/tags/$RELEASE_TAG"
+        release_commit=$(git -C "$unsigned_repo" rev-parse --verify "$tag_ref^{commit}")
+        if ! git -C "$unsigned_repo" merge-base --is-ancestor "$GITHUB_SHA" "$release_commit"; then
+          echo "::error::Release tag does not descend from the workflow commit"
+          exit 1
+        fi
+        if ! git -C "$unsigned_repo" merge-base --is-ancestor "$release_commit" refs/heads/versioning; then
+          echo "::error::Release tag is not in the versioning branch history"
+          exit 1
+        fi
+        if ! VERSION_FILE_PATH=$(git -C "$unsigned_repo" diff --name-only --no-renames "$GITHUB_SHA" "$release_commit" --) ||
+          ! [[ "$VERSION_FILE_PATH" =~ ^([A-Za-z0-9._-]+/)*version\.sbt$ ]] ||
+          [[ "/$VERSION_FILE_PATH" == */../* || "/$VERSION_FILE_PATH" == */./* ]]; then
+          echo "::error::Release must change exactly one version.sbt file and no other files"
+          exit 1
+        fi
+
+        if [[ "$RELEASE_TYPE" == "FULL_MAIN_BRANCH" ]]; then
+          RELEASE_NOTES_URL="$GITHUB_REPO_URL/releases/tag/$RELEASE_TAG"
+        else
+          RELEASE_NOTES_URL=$(gh pr view --json url -q .url -- "$GITHUB_REF_NAME")
+        fi
+        if [[ -z "$RELEASE_NOTES_URL" || "$RELEASE_NOTES_URL" == *[$'\r\n']* ]]; then
+          echo "::error::Invalid release notes URL"
+          exit 1
+        fi
+
+        VERSION_FILE_INITIAL_SHA=$(git -C "$unsigned_repo" rev-parse --verify "$GITHUB_SHA:$VERSION_FILE_PATH")
+        VERSION_FILE_RELEASE_SHA=$(git -C "$unsigned_repo" rev-parse --verify "$tag_ref:$VERSION_FILE_PATH")
+        VERSION_FILE_RELEASE_CONTENT=$(git -C "$unsigned_repo" cat-file blob "$tag_ref:$VERSION_FILE_PATH" | base64 -w0)
+        VERSION_FILE_POST_RELEASE_CONTENT=$(git -C "$unsigned_repo" cat-file blob "refs/heads/versioning:$VERSION_FILE_PATH" | base64 -w0)
+
         cat << EndOfFile > commit-message.txt
-        $RELEASE_TAG published by ${{github.actor}}
-        
-        ${{github.actor}} published release version $RELEASE_VERSION
+        $RELEASE_TAG published by $GITHUB_ACTOR
+
+        $GITHUB_ACTOR published release version $RELEASE_VERSION
         using gha-scala-library-release-workflow: https://github.com/guardian/gha-scala-library-release-workflow
 
         Release-Version: $RELEASE_VERSION
-        Release-Initiated-By: ${{ github.server_url }}/${{github.actor}}
-        Release-Workflow-Run: $GITHUB_REPO_URL/actions/runs/${{ github.run_id }}
+        Release-Initiated-By: $GITHUB_SERVER_URL/$GITHUB_ACTOR
+        Release-Workflow-Run: $GITHUB_REPO_URL/actions/runs/$GITHUB_RUN_ID
         Release-Notes: $RELEASE_NOTES_URL
         EndOfFile
 
         # Create temporary branch to push the release commit
-        TEMPORARY_BRANCH=release-workflow/temporary/${{ github.run_id }}
+        TEMPORARY_BRANCH="release-workflow/temporary/$GITHUB_RUN_ID"
         gh api --method POST /repos/:owner/:repo/git/refs -f ref="refs/heads/$TEMPORARY_BRANCH" -f sha="$GITHUB_SHA"
 
-        release_commit_id=$(gh api --method PUT /repos/:owner/:repo/contents/$VERSION_FILE_PATH \
-          --field branch="$TEMPORARY_BRANCH" \
+        release_commit_id=$(gh api --method PUT "/repos/:owner/:repo/contents/$VERSION_FILE_PATH" \
+          --raw-field branch="$TEMPORARY_BRANCH" \
           --field message="@commit-message.txt" \
-          --field sha="$VERSION_FILE_INITIAL_SHA" \
-          --field content="$VERSION_FILE_RELEASE_CONTENT" --jq '.commit.sha')
-        
-        cat << EndOfFile >> $GITHUB_OUTPUT
+          --raw-field sha="$VERSION_FILE_INITIAL_SHA" \
+          --raw-field content="$VERSION_FILE_RELEASE_CONTENT" --jq '.commit.sha')
+        if ! [[ "$release_commit_id" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "::error::Invalid release commit ID"
+          exit 1
+        fi
+
+        cat << EndOfFile >> "$GITHUB_OUTPUT"
         release-tag=$RELEASE_TAG
         release-notes-url=$RELEASE_NOTES_URL
         release-version=$RELEASE_VERSION
