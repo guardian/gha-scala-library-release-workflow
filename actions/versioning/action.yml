@@ -21,7 +21,7 @@ runs:
         echo "::error title=Missing .tool-versions file::gha-scala-library-release-workflow requires an asdf-format .tool-versions file to establish the Java version for the build."
         exit 1
         fi
-        LIBRARY_BUILD_MAJOR_JAVA_VERSION=$( grep -Eo 'java [[:alnum:]-]+-[[:digit:]]+' .tool-versions | rev | cut -d'-' -f1 | rev )
+        LIBRARY_BUILD_MAJOR_JAVA_VERSION=$( grep -Eo 'java[[:space:]]+[[:alnum:]-]+-[[:digit:]]+' .tool-versions | rev | cut -d'-' -f1 | rev )
         echo "Using Java $LIBRARY_BUILD_MAJOR_JAVA_VERSION"
         if [ -z "${LIBRARY_BUILD_MAJOR_JAVA_VERSION}" ]; then
         echo "::error title=Missing Java version in .tool-versions file::Could not establish the library's required Java version - the '.tool-versions' file should have a line like 'java corretto-21.0.3.9.1'."
